@@ -78,6 +78,9 @@ export function environmentAllowed() {
 }
 
 function allowed() {
+  // The saved map's screenshot URL is separate from its clean data URL.
+  // Vercel Analytics already excludes all query-bearing visits.
+  if (location.search === "?sage_preview=heatmap") return false;
   return environmentAllowed() && !internalVisitor() && !privacySignal() && Object.values(readPreferences()).some(Boolean) && collectionPath(location.pathname) !== null;
 }
 

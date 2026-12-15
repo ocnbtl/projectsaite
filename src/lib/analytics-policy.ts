@@ -91,17 +91,23 @@ export function safeHeatmap(data: unknown, origin: string) {
   return result;
 }
 
-export function trafficSource(href: string, referrer: string): string {
+export function campaignSource(value: unknown): string | undefined {
   const sources: Record<string, string> = {
     instagram: "instagram", ig: "instagram", facebook: "facebook", fb: "facebook",
     threads: "threads", google: "google", bing: "bing", chatgpt: "chatgpt",
     duckduckgo: "duckduckgo", youtube: "youtube", tiktok: "tiktok",
     perplexity: "perplexity", claude: "claude", gemini: "gemini", google_business: "google_business",
   };
+  if (typeof value !== "string") return;
+  const key = value.toLowerCase();
+  return Object.hasOwn(sources, key) ? sources[key] : undefined;
+}
+
+export function trafficSource(href: string, referrer: string): string {
   try {
     const url = new URL(href);
-    const source = url.searchParams.get("utm_source")?.toLowerCase() ?? "";
-    if (Object.hasOwn(sources, source)) return sources[source];
+    const source = campaignSource(url.searchParams.get("utm_source"));
+    if (source) return source;
     const host = new URL(referrer).hostname.toLowerCase();
     if (host === url.hostname) return "internal";
     if (host === "gemini.google.com") return "gemini";
