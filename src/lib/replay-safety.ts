@@ -12,6 +12,9 @@ export function replayUrl(value: string) {
     const url = new URL(value, location.origin);
     if (url.origin !== location.origin || url.username || url.password) return "";
     const origin = "https://sageburress.com";
+    // Static brand SVGs bypass the image optimizer. Keep only the exact checked-in path.
+    if (url.pathname.startsWith("/media/brands/") && url.pathname.endsWith(".svg") && assets.has(url.pathname) &&
+        !url.hash && /^\?dpl=dpl_[A-Za-z0-9]{28}$/.test(url.search)) return origin + url.pathname;
     if (!url.search && !url.hash) {
       if (assets.has(url.pathname) || /^\/_next\/static\/(?:immutable\/)?(?:chunks|media)\/[a-zA-Z0-9_.-]+\.(?:css|woff2?)$/.test(url.pathname)) return origin + url.pathname;
       if (publicPath(url.pathname)) return url.pathname;
