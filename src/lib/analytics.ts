@@ -136,7 +136,8 @@ export const beforeSend: PostHogConfig["before_send"] = (event) => {
   properties.schema_version = 2;
   if (event.event !== "$snapshot" && event.event !== "$$heatmap") {
     const agent = trafficAgent(navigator.userAgent, navigator.webdriver);
-    if (agent) properties.$user_agent = agent;
+    // PostHog virtual filters read this key. Only send the allowlisted family token.
+    if (agent) properties.$raw_user_agent = agent;
   }
   if (event.event === "$$heatmap") {
     properties.$heatmap_data = safeHeatmap(event.properties?.$heatmap_data, location.origin);
