@@ -5,6 +5,7 @@ import { safeHeatmap, trafficAgent, CONTACT_PLACEMENTS, campaignSource } from ".
 import { collectionPath, DEFAULT_PREFERENCES, PRIVACY_KEY, type PrivacyPreferences, type PrivacyRegion } from "./analytics-policy";
 import { replayAttribute, replayText } from "./replay-safety";
 import { privacyTransport } from "./analytics-transport";
+import { entryChannel, forgetEntryChannel, forgetReturnBrowser, landingEvidence, returnBrowser } from "./public-audience";
 import { ATTRIBUTION_KEY, SERVICES, REELS, CONSENT_KEY, INTERNAL_KEY, PREFERENCES_EVENT, EVENT_NAMES, isAnalyticsEnvironment, publicPath, trafficSource, type AnalyticsConsent, type AnalyticsEvent, type EventProperties } from "./analytics-policy";
 
 let client: PostHog | undefined;
@@ -13,19 +14,25 @@ let deployment = "local";
 let lastPage: string | null = null;
 let source = "direct_or_unknown";
 let landingSource: string | undefined;
+let landing: ReturnType<typeof landingEvidence> | undefined;
+let channel = "unattributed";
+let firstPublicView = true;
 let regionPolicy: PrivacyRegion = { defaultsAllowed: false, replayDefaultAllowed: false, blocked: false };
 const transport = privacyTransport();
-const sourceNames = new Set(["instagram", "facebook", "threads", "google", "bing", "chatgpt", "duckduckgo", "youtube", "tiktok", "claude", "gemini", "perplexity", "google_business", "internal", "other_referral", "direct_or_unknown"]);
+const sourceNames = new Set(["instagram", "facebook", "threads", "google", "bing", "chatgpt", "duckduckgo", "youtube", "tiktok", "pinterest", "linkedin", "snapchat", "claude", "gemini", "perplexity", "google_business", "internal", "other_referral", "direct_or_unknown"]);
 
 // Before consent only a category is retained in memory, never a URL or identifier.
 function rememberSource() {
-  landingSource ??= trafficSource(location.href, document.referrer);
-  if (!allowed()) return;
+  landing ??= landingEvidence(location.href, document.referrer);
+  landingSource ??= landing.source;
+  if (!allowed() || !readPreferences().analytics) return;
   try {
     const saved = sessionStorage.getItem(ATTRIBUTION_KEY);
-    source = saved && sourceNames.has(saved) ? saved : landingSource;
+    const fresh = firstPublicView && !!(landing.tag || landing.domain || landing.channel === "paid");
+    source = !fresh && saved && sourceNames.has(saved) ? saved : landingSource;
     sessionStorage.setItem(ATTRIBUTION_KEY, source);
-  } catch { source = landingSource; }
+    channel = entryChannel(landing, source, fresh);
+  } catch { source = landingSource; channel = landing.channel; }
 }
 
 export function contactSource() {
@@ -54,20 +61,24 @@ export function readPreferences(defaultsAllowed = regionPolicy.defaultsAllowed, 
     const raw = localStorage.getItem(PRIVACY_KEY);
     if (raw) {
       const value = JSON.parse(raw);
-      if (["analytics", "heatmaps", "recordings"].every(k => typeof value?.[k] === "boolean")) return { analytics: value.analytics, heatmaps: value.heatmaps, recordings: value.recordings };
+      if (["analytics", "heatmaps", "recordings"].every(k => typeof value?.[k] === "boolean")) {
+        const returns = value.returns === undefined ? defaultsAllowed : value.returns === true;
+        return { analytics: value.analytics, heatmaps: value.heatmaps, recordings: value.recordings, returns: value.analytics && returns };
+      }
       return { analytics: false, heatmaps: false, recordings: false };
     }
     const legacy = readConsent();
     if (legacy === "denied") return { analytics: false, heatmaps: false, recordings: false };
-    if (legacy === "recordings") return { analytics: true, heatmaps: true, recordings: true };
-    if (legacy === "analytics") return { analytics: true, heatmaps: true, recordings: false };
-    return defaultsAllowed ? { analytics: true, heatmaps: true, recordings: replayDefaultAllowed } : { ...DEFAULT_PREFERENCES };
+    if (legacy === "recordings") return { analytics: true, heatmaps: true, recordings: true, returns: defaultsAllowed };
+    if (legacy === "analytics") return { analytics: true, heatmaps: true, recordings: false, returns: defaultsAllowed };
+    return defaultsAllowed ? { analytics: true, heatmaps: true, recordings: replayDefaultAllowed, returns: true } : { ...DEFAULT_PREFERENCES };
   } catch { return { analytics: false, heatmaps: false, recordings: false }; }
 }
 
 export function savePreferences(value: PrivacyPreferences, environment: string) {
   try { localStorage.setItem(PRIVACY_KEY, JSON.stringify(value)); } catch { return false; }
   transport.cancel();
+  if (!value.analytics || !value.returns) forgetReturnBrowser();
   if (!value.recordings) client?.stopSessionRecording();
   if (!value.heatmaps) client?.set_config({ capture_heatmaps: false });
   if (!Object.values(value).some(Boolean)) {
@@ -145,6 +156,22 @@ export const beforeSend: PostHogConfig["before_send"] = (event) => {
   properties.traffic_source = source;
   properties.schema_version = 2;
   if (event.event !== "$snapshot" && event.event !== "$$heatmap") {
+    const persistent = readPreferences().returns ? returnBrowser(properties.distinct_id) : undefined;
+    if (persistent) {
+      properties.distinct_id = persistent;
+      delete properties.$device_id;
+    }
+    properties.visit_scope = persistent ? "browser_30d" : "tab";
+    properties.traffic_channel = channel;
+    if (event.event === "$pageview") {
+      if (regionPolicy.countryCode) properties.$geoip_country_code = regionPolicy.countryCode;
+      if (firstPublicView && landing && landing.source === source) {
+        if (landing.tag) properties.utm_source = landing.tag;
+        if (landing.medium) properties.utm_medium = landing.medium;
+        if (landing.domain) properties.$referring_domain = landing.domain;
+      }
+      firstPublicView = false;
+    }
     const agent = trafficAgent(navigator.userAgent, navigator.webdriver);
     // PostHog virtual filters read this key. Only send the allowlisted family token.
     if (agent) properties.$raw_user_agent = agent;
@@ -182,6 +209,13 @@ const sendOnce: PostHogConfig["before_send"] = event => {
 export async function syncAnalytics(environment: string, policy?: PrivacyRegion) {
   if (policy) regionPolicy = policy;
   deployment = environment;
+  const preferences = readPreferences();
+  const blocked = internalVisitor() || privacySignal();
+  if (blocked || !preferences.returns || !preferences.analytics) forgetReturnBrowser();
+  if (blocked || !preferences.analytics) {
+    forgetEntryChannel();
+    try { sessionStorage.removeItem(ATTRIBUTION_KEY); } catch { /* Storage may be disabled. */ }
+  }
   rememberSource();
   if (!allowed() || !process.env.NEXT_PUBLIC_POSTHOG_KEY) {
     transport.cancel();

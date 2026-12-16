@@ -1,10 +1,10 @@
 /** Only fixed public route names and categorical values may enter analytics. */
 export const CONSENT_KEY = "sage-analytics-consent-v1";
 export const PRIVACY_KEY = "sage-privacy-preferences-v2";
-export type PrivacyPreferences = { analytics: boolean; heatmaps: boolean; recordings: boolean };
+export type PrivacyPreferences = { analytics: boolean; heatmaps: boolean; recordings: boolean; returns?: boolean };
 // Conservative fallback. Never infer geography from language, timezone or URL.
 export const DEFAULT_PREFERENCES: PrivacyPreferences = { analytics: false, heatmaps: false, recordings: false };
-export type PrivacyRegion = { defaultsAllowed: boolean; replayDefaultAllowed: boolean; blocked: boolean };
+export type PrivacyRegion = { defaultsAllowed: boolean; replayDefaultAllowed: boolean; blocked: boolean; countryCode?: string };
 const US_REGIONS = new Set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" "));
 // Vercel supplies ISO 3166-1 alpha-2 codes. Reject placeholders and malformed locations.
 const COUNTRIES = new Set(("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ " +
@@ -28,7 +28,8 @@ export function privacyRegion(trustedPlatform: boolean, country: string | null, 
   // Canada's meaningful-consent guidance distinguishes unexpected collection.
   // Ask separately for detailed session playback even when basic insights are on.
   const replayNeedsChoice = country === "CA" || (country === "US" && REPLAY_PRIOR_CHOICE.has(region ?? ""));
-  return { defaultsAllowed, replayDefaultAllowed: defaultsAllowed && !replayNeedsChoice, blocked };
+  const countryCode = trustedPlatform && !blocked && country && COUNTRIES.has(country) ? country : undefined;
+  return { defaultsAllowed, replayDefaultAllowed: defaultsAllowed && !replayNeedsChoice, blocked, ...(countryCode ? { countryCode } : {}) };
 }
 export function collectionPath(path: string) {
   const safe = publicPath(path);
@@ -115,7 +116,7 @@ export function safeHeatmap(data: unknown, origin: string) {
 export function campaignSource(value: unknown): string | undefined {
   const sources: Record<string, string> = {
     instagram: "instagram", ig: "instagram", facebook: "facebook", fb: "facebook",
-    threads: "threads", google: "google", bing: "bing", chatgpt: "chatgpt",
+    threads: "threads", pinterest: "pinterest", linkedin: "linkedin", snapchat: "snapchat", google: "google", bing: "bing", chatgpt: "chatgpt",
     duckduckgo: "duckduckgo", youtube: "youtube", tiktok: "tiktok",
     perplexity: "perplexity", claude: "claude", gemini: "gemini", google_business: "google_business",
   };
@@ -134,7 +135,7 @@ export function trafficSource(href: string, referrer: string): string {
     if (host === "gemini.google.com") return "gemini";
     if (host === "claude.ai" || host.endsWith(".claude.ai")) return "claude";
     if (host === "perplexity.ai" || host.endsWith(".perplexity.ai")) return "perplexity";
-    for (const domain of ["instagram", "facebook", "threads", "google", "bing", "chatgpt", "duckduckgo", "youtube", "tiktok"]) {
+    for (const domain of ["instagram", "facebook", "threads", "google", "bing", "chatgpt", "duckduckgo", "youtube", "tiktok", "pinterest", "linkedin", "snapchat"]) {
       if (host === `${domain}.com` || host.endsWith(`.${domain}.com`) || host === `${domain}.net`) return domain;
     }
     return "other_referral";

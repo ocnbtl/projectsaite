@@ -42,15 +42,19 @@ export function PrivacySettings({ environment }: { environment: string }) {
     <section className="privacy-settings" id="settings" aria-labelledby="privacy-settings-title" data-analytics-private>
       <div className="privacy-settings__heading">
         <h2 id="privacy-settings-title">Your Privacy Choices</h2>
-        <p>Optional and independent. Saved in this browser.</p>
+        <p>Choose what to share. These settings apply to this browser.</p>
       </div>
       <p>{policy.defaultsAllowed ? "Optional public-page insights are on by default for this region. You can turn each off below." : "Optional tracking stays off until you enable it for this region."} Existing declines and browser privacy signals are honored.</p>
       {signal && <p className="privacy-settings__notice">Tracking is off per your browser preference (GPC or Do Not Track).</p>}
       {internal && <p className="privacy-settings__notice">This browser is excluded.</p>}
       {!configured && <p className="privacy-settings__notice">Optional analytics are unavailable.</p>}
       <label className="privacy-setting">
-        <span><span className="privacy-setting__name" id="analytics-label">Analytics</span><span className="privacy-setting__description" id="analytics-description">Visits, actions, errors and page speed. Includes Vercel traffic analytics.</span></span>
-        <input type="checkbox" role="switch" aria-labelledby="analytics-label" aria-describedby="analytics-description" checked={analytics} disabled={blocked} onChange={event => choose({ ...preferences, analytics: event.target.checked })} />
+        <span><span className="privacy-setting__name" id="analytics-label">Analytics</span><span className="privacy-setting__description" id="analytics-description">Visits, traffic sources, country, actions, errors and page speed. Includes Vercel traffic analytics.</span></span>
+        <input type="checkbox" role="switch" aria-labelledby="analytics-label" aria-describedby="analytics-description" checked={analytics} disabled={blocked} onChange={event => choose({ ...preferences, analytics: event.target.checked, returns: event.target.checked && !!preferences.returns })} />
+      </label>
+      <label className="privacy-setting">
+        <span><span className="privacy-setting__name" id="returns-label">Return visits</span><span className="privacy-setting__description" id="returns-description">Recognize this browser for up to 30 days on public pages. Turn this off to keep analytics limited to each tab. Requires Analytics.</span></span>
+        <input type="checkbox" role="switch" aria-labelledby="returns-label" aria-describedby="returns-description" checked={analytics && !!preferences.returns} disabled={!analytics} onChange={event => choose({ ...preferences, returns: event.target.checked })} />
       </label>
       <label className="privacy-setting">
         <span><span className="privacy-setting__name" id="heatmaps-label">Heatmaps</span><span className="privacy-setting__description" id="heatmaps-description">Public-page click and movement coordinates, without form contents.</span></span>

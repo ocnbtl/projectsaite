@@ -58,6 +58,8 @@ export function AnalyticsConsent({ environment }: { environment: string }) {
       }
       const placement = anchor.closest("footer") ? "footer" : anchor.closest("nav") ? "navigation" : "page";
       const url = new URL(anchor.href, location.origin);
+      // Fragment jumps, including the skip link on a tagged page, stay in the current document.
+      if (url.origin === location.origin && url.pathname === location.pathname && url.search === location.search && url.hash) return;
       if (url.protocol === "mailto:") track("key_action_clicked", { action: "email", placement: linkPosition(anchor) });
       else if (url.origin !== location.origin && ["http:", "https:"].includes(url.protocol)) track("key_action_clicked", { action: "external_link" });
       else if (publicPath(url.pathname)) {
