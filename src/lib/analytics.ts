@@ -1,7 +1,7 @@
 "use client";
 
 import type { PostHog, PostHogConfig } from "posthog-js";
-import { safeHeatmap, trafficAgent } from "./analytics-policy";
+import { safeHeatmap, trafficAgent, CONTACT_PLACEMENTS, campaignSource } from "./analytics-policy";
 import { collectionPath, DEFAULT_PREFERENCES, PRIVACY_KEY, type PrivacyPreferences, type PrivacyRegion } from "./analytics-policy";
 import { replayAttribute, replayText } from "./replay-safety";
 import { privacyTransport } from "./analytics-transport";
@@ -27,6 +27,16 @@ function rememberSource() {
     sessionStorage.setItem(ATTRIBUTION_KEY, source);
   } catch { source = landingSource; }
 }
+
+export function contactSource() {
+  const observed = trafficSource(location.href, document.referrer);
+  const campaign = campaignSource(new URLSearchParams(location.search).get("utm_source"));
+  if (campaign) return campaign;
+  const contextual = source === "direct_or_unknown" ? landingSource ?? observed : source;
+  return sourceNames.has(contextual) ? contextual : "direct_or_unknown";
+}
+
+export function analyticsEnvironment() { return deployment === "production" ? "production" : "test"; }
 
 export function readConsent(): AnalyticsConsent | null {
   try {
@@ -120,7 +130,7 @@ export const beforeSend: PostHogConfig["before_send"] = (event) => {
     action: ["contact", "email", "external_link", "portfolio", "service"],
     reason: ["invalid_form", "rate_limited", "delivery_not_configured", "delivery_failed", "network", "unexpected_response", "runtime_error", "unhandled_rejection", "media_load"],
     service: SERVICES,
-    placement: ["navigation", "footer", "page"], reel: REELS, metric: ["CLS", "LCP", "INP", "FCP", "TTFB"],
+    placement: ["navigation", "page", ...CONTACT_PLACEMENTS], reel: REELS, metric: ["CLS", "LCP", "INP", "FCP", "TTFB"],
   };
   for (const [key, values] of Object.entries(categories)) if (!values.includes(properties[key])) delete properties[key];
   if (typeof properties.destination !== "string" || !publicPath(properties.destination)) delete properties.destination;
@@ -283,7 +293,7 @@ export function track(event: AnalyticsEvent, properties: EventProperties = {}) {
   if (["invalid_form", "rate_limited", "delivery_not_configured", "delivery_failed", "network", "unexpected_response", "runtime_error", "unhandled_rejection", "media_load"].includes(properties.reason ?? "")) safe.reason = properties.reason;
   if ((SERVICES as readonly string[]).includes(properties.service ?? "")) safe.service = properties.service;
   else if (location.pathname.startsWith("/services/")) safe.service = location.pathname.split("/")[2];
-  if (["navigation", "footer", "page"].includes(properties.placement ?? "")) safe.placement = properties.placement;
+  if (["navigation", "page", ...CONTACT_PLACEMENTS].includes(properties.placement ?? "")) safe.placement = properties.placement;
   if (REELS.includes(properties.reel ?? "")) safe.reel = properties.reel;
   if (Number.isInteger(properties.faq) && properties.faq! >= 0 && properties.faq! < 20) safe.faq = properties.faq;
   if (["CLS", "LCP", "INP", "FCP", "TTFB"].includes(properties.metric ?? "") && Number.isFinite(properties.value) && properties.value! >= 0 && properties.value! < 3_600_000) {

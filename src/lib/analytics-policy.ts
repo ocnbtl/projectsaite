@@ -150,11 +150,13 @@ export const EVENT_NAMES = [
   "reel_started", "reel_completed", "web_vital", "$exception",
 ] as const;
 export type AnalyticsEvent = (typeof EVENT_NAMES)[number];
+export const CONTACT_PLACEMENTS = ["header", "mobile_menu", "footer", "hero", "faq", "bottom", "about", "body"] as const;
+export type ContactPlacement = (typeof CONTACT_PLACEMENTS)[number];
 export type EventProperties = {
   action?: "contact" | "email" | "external_link" | "portfolio" | "service";
   destination?: string;
   service?: string;
-  placement?: "navigation" | "footer" | "page";
+  placement?: "navigation" | "page" | ContactPlacement;
   reel?: string;
   faq?: number;
   metric?: string;

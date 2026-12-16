@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { useReportWebVitals } from "next/web-vitals";
 import { usePrivacyRegion } from "./privacy-region";
 import { analyticsActive, cancelPendingAnalytics, stopAnalytics, syncAnalytics, track } from "@/lib/analytics";
+import { contactAction, linkPosition, rememberContactClick, syncContact } from "@/lib/contact-journey";
 import { CONSENT_KEY, PRIVACY_KEY, INTERNAL_KEY, PREFERENCES_EVENT, publicPath } from "@/lib/analytics-policy";
 
 export function AnalyticsConsent({ environment }: { environment: string }) {
@@ -18,6 +19,7 @@ export function AnalyticsConsent({ environment }: { environment: string }) {
     const refresh = () => {
       cancelPendingAnalytics();
       void syncAnalytics(environment, policy);
+      syncContact();
     };
     refresh();
     const storage = (event: StorageEvent) => { if (event.key === CONSENT_KEY || event.key === PRIVACY_KEY || event.key === INTERNAL_KEY || event.key === null) refresh(); };
@@ -28,6 +30,7 @@ export function AnalyticsConsent({ environment }: { environment: string }) {
 
   useEffect(() => {
     void syncAnalytics(environment, policy);
+    syncContact();
     let visibleSeconds = 0;
     let engaged = false;
     const timer = window.setInterval(() => {
@@ -41,16 +44,29 @@ export function AnalyticsConsent({ environment }: { environment: string }) {
   }, [environment, pathname, policy]);
 
   useEffect(() => {
+    const visible = () => { if (!document.hidden) syncContact(); };
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("pageshow", visible);
     const click = (event: MouseEvent) => {
       const anchor = (event.target as Element)?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (!anchor) return;
-      const placement = anchor.closest("nav") ? "navigation" : anchor.closest("footer") ? "footer" : "page";
+      if (publicPath(location.pathname) === "/contact") {
+        if (anchor.matches("a[href^='mailto:']")) {
+          contactAction("email", anchor.closest("footer") ? "footer" : anchor.closest(".editorial-contact-layout aside") ? "direct" : "alternative");
+        }
+        return;
+      }
+      const placement = anchor.closest("footer") ? "footer" : anchor.closest("nav") ? "navigation" : "page";
       const url = new URL(anchor.href, location.origin);
-      if (url.protocol === "mailto:") track("key_action_clicked", { action: "email" });
+      if (url.protocol === "mailto:") track("key_action_clicked", { action: "email", placement: linkPosition(anchor) });
       else if (url.origin !== location.origin && ["http:", "https:"].includes(url.protocol)) track("key_action_clicked", { action: "external_link" });
       else if (publicPath(url.pathname)) {
         const action = url.pathname === "/contact" ? "contact" : url.pathname.startsWith("/services/") ? "service" : url.pathname.startsWith("/portfolio") ? "portfolio" : undefined;
-        if (action) track("key_action_clicked", { action, destination: url.pathname, placement });
+        if (action === "contact") {
+          const slot = linkPosition(anchor);
+          if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0 && (!anchor.target || anchor.target === "_self")) rememberContactClick(slot);
+          track("key_action_clicked", { action, destination: "/contact", placement: slot });
+        } else if (action) track("key_action_clicked", { action, destination: url.pathname, placement });
       }
     };
     const error = () => { track("site_problem", { reason: "runtime_error" }); track("$exception", { reason: "runtime_error" }); };
@@ -64,6 +80,8 @@ export function AnalyticsConsent({ environment }: { environment: string }) {
     window.addEventListener("error", error);
     window.addEventListener("unhandledrejection", rejection);
     return () => {
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("pageshow", visible);
       document.removeEventListener("click", click);
       document.removeEventListener("toggle", toggle, true);
       window.removeEventListener("error", error);
