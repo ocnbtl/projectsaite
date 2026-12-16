@@ -49,7 +49,7 @@ export function PrivacySettings({ environment }: { environment: string }) {
       {internal && <p className="privacy-settings__notice">This browser is excluded.</p>}
       {!configured && <p className="privacy-settings__notice">Optional analytics are unavailable.</p>}
       <label className="privacy-setting">
-        <span><span className="privacy-setting__name" id="analytics-label">Analytics</span><span className="privacy-setting__description" id="analytics-description">Visits, traffic sources, country, actions, errors and page speed. Includes Vercel traffic analytics.</span></span>
+        <span><span className="privacy-setting__name" id="analytics-label">Analytics</span><span className="privacy-setting__description" id="analytics-description">Visits, traffic sources, approximate country, region and city, actions, repeated clicks, errors and speed. Includes Vercel traffic analytics.</span></span>
         <input type="checkbox" role="switch" aria-labelledby="analytics-label" aria-describedby="analytics-description" checked={analytics} disabled={blocked} onChange={event => choose({ ...preferences, analytics: event.target.checked, returns: event.target.checked && !!preferences.returns })} />
       </label>
       <label className="privacy-setting">

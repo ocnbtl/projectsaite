@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useReportWebVitals } from "next/web-vitals";
 import { usePrivacyRegion } from "./privacy-region";
+import { rapidClicks } from "@/lib/public-signals";
 import { analyticsActive, cancelPendingAnalytics, stopAnalytics, syncAnalytics, track } from "@/lib/analytics";
 import { contactAction, linkPosition, rememberContactClick, syncContact } from "@/lib/contact-journey";
 import { CONSENT_KEY, PRIVACY_KEY, INTERNAL_KEY, PREFERENCES_EVENT, publicPath } from "@/lib/analytics-policy";
@@ -42,6 +43,25 @@ export function AnalyticsConsent({ environment }: { environment: string }) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [environment, pathname, policy]);
+
+  useEffect(() => {
+    const burst = rapidClicks();
+    const observe = (event: MouseEvent) => {
+      if (location.pathname !== pathname || document.hidden || !analyticsActive()) return burst.reset();
+      if (burst.observe(event)) track("$rageclick");
+    };
+    document.addEventListener("click", observe);
+    document.addEventListener("visibilitychange", burst.reset);
+    window.addEventListener(PREFERENCES_EVENT, burst.reset);
+    window.addEventListener("storage", burst.reset);
+    return () => {
+      burst.reset();
+      document.removeEventListener("click", observe);
+      document.removeEventListener("visibilitychange", burst.reset);
+      window.removeEventListener(PREFERENCES_EVENT, burst.reset);
+      window.removeEventListener("storage", burst.reset);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     const visible = () => { if (!document.hidden) syncContact(); };

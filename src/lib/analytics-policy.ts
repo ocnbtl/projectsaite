@@ -31,6 +31,16 @@ export function privacyRegion(trustedPlatform: boolean, country: string | null, 
   const countryCode = trustedPlatform && !blocked && country && COUNTRIES.has(country) ? country : undefined;
   return { defaultsAllowed, replayDefaultAllowed: defaultsAllowed && !replayNeedsChoice, blocked, ...(countryCode ? { countryCode } : {}) };
 }
+export function publicArea(country: string | undefined, region: unknown, city: unknown): { country?: string; region?: string; city?: string } {
+  if (!country || !COUNTRIES.has(country)) return {};
+  const code = typeof region === "string" && /^[A-Z0-9]{1,3}$/.test(region) &&
+    (country !== "US" || US_REGIONS.has(region)) && (country !== "CA" || CA_REGIONS.has(region)) ? region : undefined;
+  if (!code && (country === "US" || country === "CA")) return {};
+  const town = typeof city === "string" && city.length <= 72 && city === city.trim() &&
+    /^\p{L}[\p{L}\p{M} ’'.-]*$/u.test(city) && !/^(unknown|null|undefined|none)$/i.test(city) ? city : undefined;
+  return { country, ...(code ? { region: code } : {}), ...(town ? { city: town } : {}) };
+}
+
 export function collectionPath(path: string) {
   const safe = publicPath(path);
   return safe && !["/contact", "/privacy"].includes(safe) ? safe : null;
@@ -148,7 +158,7 @@ export const EVENT_NAMES = [
   "$pageview", "page_engaged", "key_action_clicked", "contact_form_started",
   "contact_validation_failed", "contact_submit_attempted", "contact_submit_succeeded",
   "contact_submit_failed", "site_problem", "service_viewed", "faq_opened", "portfolio_opened",
-  "reel_started", "reel_completed", "web_vital", "$exception",
+  "reel_started", "reel_completed", "web_vital", "$exception", "$rageclick", "public_area_available",
 ] as const;
 export type AnalyticsEvent = (typeof EVENT_NAMES)[number];
 export const CONTACT_PLACEMENTS = ["header", "mobile_menu", "footer", "hero", "faq", "bottom", "about", "body"] as const;

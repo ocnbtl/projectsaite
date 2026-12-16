@@ -5,6 +5,7 @@ import { safeHeatmap, trafficAgent, CONTACT_PLACEMENTS, campaignSource } from ".
 import { collectionPath, DEFAULT_PREFERENCES, PRIVACY_KEY, type PrivacyPreferences, type PrivacyRegion } from "./analytics-policy";
 import { replayAttribute, replayText } from "./replay-safety";
 import { privacyTransport } from "./analytics-transport";
+import { areaLookup } from "./public-signals";
 import { entryChannel, forgetEntryChannel, forgetReturnBrowser, landingEvidence, returnBrowser } from "./public-audience";
 import { ATTRIBUTION_KEY, SERVICES, REELS, CONSENT_KEY, INTERNAL_KEY, PREFERENCES_EVENT, EVENT_NAMES, isAnalyticsEnvironment, publicPath, trafficSource, type AnalyticsConsent, type AnalyticsEvent, type EventProperties } from "./analytics-policy";
 
@@ -19,6 +20,12 @@ let channel = "unattributed";
 let firstPublicView = true;
 let regionPolicy: PrivacyRegion = { defaultsAllowed: false, replayDefaultAllowed: false, blocked: false };
 const transport = privacyTransport();
+const area = areaLookup();
+let waitingSession: string | undefined;
+function forgetArea() {
+  waitingSession = undefined;
+  area.clear();
+}
 const sourceNames = new Set(["instagram", "facebook", "threads", "google", "bing", "chatgpt", "duckduckgo", "youtube", "tiktok", "pinterest", "linkedin", "snapchat", "claude", "gemini", "perplexity", "google_business", "internal", "other_referral", "direct_or_unknown"]);
 
 // Before consent only a category is retained in memory, never a URL or identifier.
@@ -77,7 +84,7 @@ export function readPreferences(defaultsAllowed = regionPolicy.defaultsAllowed, 
 
 export function savePreferences(value: PrivacyPreferences, environment: string) {
   try { localStorage.setItem(PRIVACY_KEY, JSON.stringify(value)); } catch { return false; }
-  transport.cancel();
+  cancelPendingAnalytics();
   if (!value.analytics || !value.returns) forgetReturnBrowser();
   if (!value.recordings) client?.stopSessionRecording();
   if (!value.heatmaps) client?.set_config({ capture_heatmaps: false });
@@ -163,8 +170,20 @@ export const beforeSend: PostHogConfig["before_send"] = (event) => {
     }
     properties.visit_scope = persistent ? "browser_30d" : "tab";
     properties.traffic_channel = channel;
-    if (event.event === "$pageview") {
+    if (event.event === "$pageview" || event.event === "public_area_available") {
+      const place = area.get();
+      if (event.event === "public_area_available" &&
+        (!waitingSession || waitingSession !== properties.$session_id || !(place.region || place.city))) return null;
       if (regionPolicy.countryCode) properties.$geoip_country_code = regionPolicy.countryCode;
+      if (place.country === regionPolicy.countryCode) {
+        if (place.region) properties.$geoip_subdivision_1_code = place.region;
+        if (place.city) properties.$geoip_city_name = place.city;
+      }
+      waitingSession = event.event === "$pageview" && !(place.region || place.city) &&
+        typeof properties.$session_id === "string" ? properties.$session_id : undefined;
+    }
+    if (event.event === "$pageview") {
+      properties.sage_signals_version = 1;
       if (firstPublicView && landing && landing.source === source) {
         if (landing.tag) properties.utm_source = landing.tag;
         if (landing.medium) properties.utm_medium = landing.medium;
@@ -183,11 +202,19 @@ export const beforeSend: PostHogConfig["before_send"] = (event) => {
   // Error Tracking receives only these fixed labels, never the original error,
   // stack, message, source code, URL, console output or user-entered content.
   if (event.event === "$exception") {
-    const reason = properties.reason === "unhandled_rejection" ? "unhandled_rejection" : "runtime_error";
-    properties.$exception_list = [{ type: "SiteRuntimeError", value: reason, mechanism: { type: "generic", handled: false } }];
+    const reason = properties.reason;
+    if (reason !== "unhandled_rejection" && reason !== "runtime_error") return null;
+    const kind = reason === "unhandled_rejection" ? "UnhandledPromiseRejection" : "SiteRuntimeError";
+    properties.$exception_list = [{ type: kind, value: reason, mechanism: { type: "generic", handled: false } }];
+    properties.$exception_level = "error";
+    properties.$exception_fingerprint = "sage-public-" + reason;
+    properties.$issue_name = reason === "runtime_error" ? "Public page script error" : "Public page promise rejection";
   }
   properties.$process_person_profile = false;
   properties.$geoip_disable = true;
+  if (event.event === "$exception" || event.event === "$rageclick" || event.event === "public_area_available") {
+    return { uuid: event.uuid, event: event.event, timestamp: event.timestamp, properties };
+  }
   event.properties = properties;
   delete event.$set;
   delete event.$set_once;
@@ -211,6 +238,7 @@ export async function syncAnalytics(environment: string, policy?: PrivacyRegion)
   deployment = environment;
   const preferences = readPreferences();
   const blocked = internalVisitor() || privacySignal();
+  if (blocked || !preferences.analytics) forgetArea();
   if (blocked || !preferences.returns || !preferences.analytics) forgetReturnBrowser();
   if (blocked || !preferences.analytics) {
     forgetEntryChannel();
@@ -218,7 +246,7 @@ export async function syncAnalytics(environment: string, policy?: PrivacyRegion)
   }
   rememberSource();
   if (!allowed() || !process.env.NEXT_PUBLIC_POSTHOG_KEY) {
-    transport.cancel();
+    cancelPendingAnalytics();
     client?.set_config({ capture_heatmaps: false });
     client?.stopSessionRecording();
     if (!Object.values(readPreferences()).some(Boolean) || internalVisitor() || privacySignal()) {
@@ -228,6 +256,13 @@ export async function syncAnalytics(environment: string, policy?: PrivacyRegion)
     }
     lastPage = null;
     return;
+  }
+  // Run in parallel with initialization. A slower response never stalls or
+  // repeats a pageview. Only the same eligible session can receive the result.
+  if (preferences.analytics && environment === "production" && regionPolicy.countryCode) {
+    void area.start(regionPolicy.countryCode, () => {
+      if (waitingSession && analyticsActive()) track("public_area_available");
+    });
   }
   if (!client) {
     loading ??= (async () => {
@@ -311,13 +346,16 @@ export async function syncAnalytics(environment: string, policy?: PrivacyRegion)
 }
 
 export function stopAnalytics() {
-  transport.cancel();
+  cancelPendingAnalytics();
   client?.set_config({ capture_heatmaps: false });
   client?.stopSessionRecording();
   lastPage = null;
 }
 
-export const cancelPendingAnalytics = transport.cancel;
+export function cancelPendingAnalytics() {
+  transport.cancel();
+  forgetArea();
+}
 
 export function track(event: AnalyticsEvent, properties: EventProperties = {}) {
   if (!client || !allowed() || !readPreferences().analytics) return false;
@@ -335,7 +373,12 @@ export function track(event: AnalyticsEvent, properties: EventProperties = {}) {
     safe.value = Math.round(properties.value! * 1000) / 1000;
   }
   try {
-    client.capture(event, safe);
+    if (event === "$exception") {
+      if (safe.reason !== "runtime_error" && safe.reason !== "unhandled_rejection") return false;
+      // Use the SDK exception path with a fixed category only. The closed
+      // transport replaces the generated stack and message before sending.
+      client.captureException(new Error(safe.reason), safe);
+    } else client.capture(event, safe);
     return true;
   } catch { return false; }
 }
