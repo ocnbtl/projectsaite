@@ -34,6 +34,27 @@ export function collectionPath(path: string) {
   const safe = publicPath(path);
   return safe && !["/contact", "/privacy"].includes(safe) ? safe : null;
 }
+
+// Preserve a single observed product name. Never copy a UA, version, URL,
+// device model, app suffix or unknown identifier to the event.
+const knownAgents = [
+  "Googlebot", "GoogleOther", "AdsBot-Google", "bingbot", "BingPreview", "DuckDuckBot",
+  "YandexBot", "Baiduspider", "PetalBot", "GPTBot", "ChatGPT-User", "OAI-SearchBot", "ClaudeBot",
+  "Claude-User", "PerplexityBot", "facebookexternalhit", "Twitterbot", "LinkedInBot", "Slackbot",
+  "Discordbot", "WhatsApp", "Pinterestbot", "AhrefsBot", "SemrushBot", "HeadlessChrome",
+  "Chrome-Lighthouse", "Lighthouse", "Selenium", "PhantomJS", "curl", "python-requests",
+];
+const agentToken = new RegExp("\\b(" + knownAgents.join("|") + ")\\b", "i");
+export function trafficAgent(ua: string, automated = false): string | undefined {
+  if (typeof ua !== "string" || !ua) return;
+  const found = ua.match(agentToken)?.[1];
+  if (found) return knownAgents.find(name => name.toLowerCase() === found.toLowerCase());
+  if (automated || /bot|crawler|spider|headless|automati|monitor|preview|webdriver|puppeteer|playwright/i.test(ua)) return;
+  // Embedded WebKit and Chromium clients may also advertise Safari.
+  for (const product of ["EdgiOS", "EdgA", "Edg", "OPR", "SamsungBrowser", "Firefox", "FxiOS", "CriOS", "Chrome", "Safari"]) {
+    if (new RegExp("\\b" + product + "/[0-9]").test(ua)) return product;
+  }
+}
 export function safeVercelReferrer(referrer: string, origin: string) {
   if (!referrer) return true;
   try {

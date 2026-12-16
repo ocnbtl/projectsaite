@@ -2,7 +2,8 @@
 
 import { ArrowUpRight, Check, LoaderCircle } from "lucide-react";
 import { FormEvent, useRef, useState } from "react";
-import { track } from "@/lib/analytics";
+import { internalVisitor, privacySignal, readPreferences, track } from "@/lib/analytics";
+import { usePrivacyRegion } from "./privacy-region";
 import { serviceCategory } from "@/lib/analytics-policy";
 import { InquirySelect } from "@/components/site/inquiry-select";
 
@@ -19,6 +20,7 @@ const inquiryOptions = [
 type FormState = "idle" | "sending" | "sent" | "fallback" | "error";
 
 export function ContactForm({ initialInquiry = "Content Creation" }: { initialInquiry?: string }) {
+  const policy = usePrivacyRegion();
   const [state, setState] = useState<FormState>("idle");
   const started = useRef(false);
   const submitting = useRef(false);
@@ -42,15 +44,21 @@ export function ContactForm({ initialInquiry = "Content Creation" }: { initialIn
     const payload = Object.fromEntries(new FormData(form).entries());
 
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      // Use current preferences at submit, including changes from another tab.
+      // Only a fixed permission flag accompanies the existing first-party POST.
+      if (!policy.blocked && !privacySignal() && !internalVisitor() &&
+          readPreferences(policy.defaultsAllowed, false).analytics) {
+        headers["X-Sage-Count"] = readPreferences(false, false).analytics ? "choice" : "default";
+      }
       const response = await fetch("/api/contact", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
       });
       const result = (await response.json()) as { ok?: boolean; code?: string; delivery?: string };
 
       if (response.ok && result.ok && result.delivery === "accepted") {
-        formTrack("contact_submit_succeeded");
         setState("sent");
         form.reset();
         return;

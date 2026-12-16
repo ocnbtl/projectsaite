@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { contactSchema, deliverContactMessage } from "@/lib/contact";
+import { countAcceptedInquiry } from "@/lib/analytics-inquiry";
 import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: NextRequest) {
@@ -17,6 +18,7 @@ export async function POST(request: NextRequest) {
     if (!delivery.configured) {
       return NextResponse.json({ code: "delivery_not_configured" }, { status: 503 });
     }
+    countAcceptedInquiry(request.headers);
     return NextResponse.json({ ok: true, delivery: "accepted" });
   } catch {
     console.error("Contact delivery failed");

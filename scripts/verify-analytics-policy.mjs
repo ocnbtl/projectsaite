@@ -6,6 +6,20 @@ const source = await readFile(new URL("../src/lib/analytics-policy.ts", import.m
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const policy = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 const { isAnalyticsEnvironment: env, publicPath: path, trafficSource: sourceOf } = policy;
+for (const [ua, name] of [
+  ["Mozilla/5.0 (private device) Chrome/151.0.0.0 Safari/537.36 secret", "Chrome"],
+  ["Version/17.1 Safari/605.1.15", "Safari"],
+  ["Chrome/148.0 Safari/537.36 Edg/148.0", "Edg"],
+  ["Mozilla/5.0 CriOS/141.0.0.0 Mobile/15E148 Safari/604.1", "CriOS"],
+  ["Mozilla/5.0 HeadlessChrome/149.0 Safari/537.36", "HeadlessChrome"],
+  ["Mozilla/5.0 Chrome/151.0 Googlebot/2.1", "Googlebot"],
+  ["gptbot/1.0", "GPTBot"], ["curl/8.0", "curl"],
+  ["MysterySpider/1.0 Chrome/140.0", undefined],
+  ["Mozilla/5.0 Applebot/0.1 Safari/537.36", undefined],
+  ["name@example.invalid", undefined], ["", undefined], [undefined, undefined],
+]) assert.equal(policy.trafficAgent(ua), name);
+assert.equal(policy.trafficAgent("Chrome/151.0 Safari/537.36", true), undefined);
+assert.equal(policy.trafficAgent("HeadlessChrome/151.0", true), "HeadlessChrome");
 assert.equal(env("production", "sageburress.com"), true);
 assert.equal(env("production", "www.sageburress.com"), true);
 assert.equal(env("preview", "sageburress.com", true), false);

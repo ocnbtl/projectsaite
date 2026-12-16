@@ -1,7 +1,7 @@
 "use client";
 
 import type { PostHog, PostHogConfig } from "posthog-js";
-import { safeHeatmap } from "./analytics-policy";
+import { safeHeatmap, trafficAgent } from "./analytics-policy";
 import { collectionPath, DEFAULT_PREFERENCES, PRIVACY_KEY, type PrivacyPreferences, type PrivacyRegion } from "./analytics-policy";
 import { replayAttribute, replayText } from "./replay-safety";
 import { privacyTransport } from "./analytics-transport";
@@ -134,6 +134,10 @@ export const beforeSend: PostHogConfig["before_send"] = (event) => {
   properties.environment = deployment === "production" ? "production" : "test";
   properties.traffic_source = source;
   properties.schema_version = 2;
+  if (event.event !== "$snapshot" && event.event !== "$$heatmap") {
+    const agent = trafficAgent(navigator.userAgent, navigator.webdriver);
+    if (agent) properties.$user_agent = agent;
+  }
   if (event.event === "$$heatmap") {
     properties.$heatmap_data = safeHeatmap(event.properties?.$heatmap_data, location.origin);
     if (!Object.keys(properties.$heatmap_data).length) return null;
