@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePrivacyRegion } from "./privacy-region";
-import { internalVisitor, privacySignal, readPreferences, savePreferences } from "@/lib/analytics";
+import { canChooseGeoIP, internalVisitor, privacySignal, readPreferences, savePreferences } from "@/lib/analytics";
 import { CONSENT_KEY, PRIVACY_KEY, INTERNAL_KEY, PREFERENCES_EVENT, DEFAULT_PREFERENCES, type PrivacyPreferences } from "@/lib/analytics-policy";
 
 export function PrivacySettings({ environment }: { environment: string }) {
@@ -32,6 +32,7 @@ export function PrivacySettings({ environment }: { environment: string }) {
 
   const blocked = !ready || !configured || signal || internal;
   const analytics = !blocked && preferences.analytics;
+  const geoAvailable = analytics && canChooseGeoIP(environment, policy);
   const recordings = !blocked && preferences.recordings;
 
   function choose(value: PrivacyPreferences) {
@@ -49,8 +50,12 @@ export function PrivacySettings({ environment }: { environment: string }) {
       {internal && <p className="privacy-settings__notice">This browser is excluded.</p>}
       {!configured && <p className="privacy-settings__notice">Optional analytics are unavailable.</p>}
       <label className="privacy-setting">
-        <span><span className="privacy-setting__name" id="analytics-label">Analytics</span><span className="privacy-setting__description" id="analytics-description">Visits, traffic sources, approximate country, region and city, actions, repeated clicks, errors and speed. Includes Vercel traffic analytics.</span></span>
-        <input type="checkbox" role="switch" aria-labelledby="analytics-label" aria-describedby="analytics-description" checked={analytics} disabled={blocked} onChange={event => choose({ ...preferences, analytics: event.target.checked, returns: event.target.checked && !!preferences.returns })} />
+        <span><span className="privacy-setting__name" id="analytics-label">Analytics</span><span className="privacy-setting__description" id="analytics-description">Visits, traffic sources, public-page actions, errors and speed. Normally uses our hosting provider Vercel’s approximate country, region and city estimates.</span></span>
+        <input type="checkbox" role="switch" aria-labelledby="analytics-label" aria-describedby="analytics-description" checked={analytics} disabled={blocked} onChange={event => choose({ ...preferences, analytics: event.target.checked, returns: event.target.checked && !!preferences.returns, geoip: event.target.checked && !!preferences.geoip })} />
+      </label>
+      <label className="privacy-setting">
+        <span><span className="privacy-setting__name" id="geoip-label">PostHog location estimates</span><span className="privacy-setting__description" id="geoip-description">Off by default. If enabled, PostHog uses your network IP instead of Vercel’s estimate for eligible public pageviews. It estimates your area and discards the IP used for the lookup. This is not GPS. Requires Analytics and is available only where permitted.</span></span>
+        <input type="checkbox" role="switch" aria-labelledby="geoip-label" aria-describedby="geoip-description" checked={geoAvailable && !!preferences.geoip} disabled={!geoAvailable} onChange={event => choose({ ...preferences, geoip: event.target.checked })} />
       </label>
       <label className="privacy-setting">
         <span><span className="privacy-setting__name" id="returns-label">Return visits</span><span className="privacy-setting__description" id="returns-description">Recognize this browser for up to 30 days on public pages. Turn this off to keep analytics limited to each tab. Requires Analytics.</span></span>

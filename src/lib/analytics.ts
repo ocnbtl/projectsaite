@@ -22,6 +22,8 @@ let regionPolicy: PrivacyRegion = { defaultsAllowed: false, replayDefaultAllowed
 const transport = privacyTransport();
 const area = areaLookup();
 let waitingSession: string | undefined;
+let areaSaveFailed = false;
+let areaGeneration = 0;
 function forgetArea() {
   waitingSession = undefined;
   area.clear();
@@ -70,7 +72,9 @@ export function readPreferences(defaultsAllowed = regionPolicy.defaultsAllowed, 
       const value = JSON.parse(raw);
       if (["analytics", "heatmaps", "recordings"].every(k => typeof value?.[k] === "boolean")) {
         const returns = value.returns === undefined ? defaultsAllowed : value.returns === true;
-        return { analytics: value.analytics, heatmaps: value.heatmaps, recordings: value.recordings, returns: value.analytics && returns };
+        const revision = Number.isSafeInteger(value.geoipRevision) && value.geoipRevision > 0 ? value.geoipRevision : 0;
+        return { analytics: value.analytics, heatmaps: value.heatmaps, recordings: value.recordings, returns: value.analytics && returns,
+          ...(revision ? { geoipRevision: revision, geoip: !areaSaveFailed && value.analytics && value.geoip === true } : {}) };
       }
       return { analytics: false, heatmaps: false, recordings: false };
     }
@@ -83,12 +87,28 @@ export function readPreferences(defaultsAllowed = regionPolicy.defaultsAllowed, 
 }
 
 export function savePreferences(value: PrivacyPreferences, environment: string) {
-  try { localStorage.setItem(PRIVACY_KEY, JSON.stringify(value)); } catch { return false; }
   cancelPendingAnalytics();
+  // A delayed settings tab cannot restore a revoked grant. The counter stays
+  // inside the existing preferences record and never enters telemetry.
+  const current = readPreferences();
+  const revision = current.geoipRevision ?? 0;
+  const optIn = value.analytics && value.geoip === true && current.analytics && revision === (value.geoipRevision ?? 0) &&
+    revision < Number.MAX_SAFE_INTEGER && canChooseGeoIP(environment, regionPolicy);
+  const next = { ...value, geoip: optIn, geoipRevision: Math.min(Number.MAX_SAFE_INTEGER, revision + 1) };
+  try {
+    const encoded = JSON.stringify(next);
+    localStorage.setItem(PRIVACY_KEY, encoded);
+    if (localStorage.getItem(PRIVACY_KEY) !== encoded) throw Error("Storage unavailable");
+    areaSaveFailed = false;
+  } catch {
+    areaSaveFailed = true;
+    window.dispatchEvent(new Event(PREFERENCES_EVENT));
+    return false;
+  }
   if (!value.analytics || !value.returns) forgetReturnBrowser();
   if (!value.recordings) client?.stopSessionRecording();
   if (!value.heatmaps) client?.set_config({ capture_heatmaps: false });
-  if (!Object.values(value).some(Boolean)) {
+  if (!Object.values(next).includes(true)) {
     client?.opt_out_capturing(); client?.reset(); lastPage = null;
     try { sessionStorage.removeItem(ATTRIBUTION_KEY); } catch { /* Storage unavailable. */ }
   }
@@ -105,11 +125,45 @@ export function environmentAllowed() {
   return isAnalyticsEnvironment(deployment, location.hostname, process.env.NEXT_PUBLIC_POSTHOG_TEST_MODE === "true");
 }
 
+const areaBrowsers = new Set(["EdgiOS", "EdgA", "Edg", "OPR", "SamsungBrowser", "Firefox", "FxiOS", "CriOS", "Chrome", "Safari"]);
+const publicId = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export function canChooseGeoIP(environment: string, policy: PrivacyRegion) {
+  return environment === "production" && process.env.NEXT_PUBLIC_POSTHOG_TEST_MODE !== "true" &&
+    (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com") === "https://us.i.posthog.com" &&
+    (location.origin === "https://sageburress.com" || location.origin === "https://www.sageburress.com") &&
+    !!policy.countryCode && policy.geoipEligible === true && !policy.blocked && !privacySignal() && !internalVisitor() &&
+    !navigator.webdriver && areaBrowsers.has(trafficAgent(navigator.userAgent) ?? "");
+}
+
+// An eligible measurement must still be on the same visible, canonical
+// document after SDK startup. No query, hash, redirect, or private surface.
+function areaView() {
+  const prefs = readPreferences();
+  if (!prefs.analytics || !prefs.geoip || !prefs.geoipRevision || !canChooseGeoIP(deployment, regionPolicy)) return;
+  const path = collectionPath(location.pathname);
+  if (!path || path === "/services" || location.href !== location.origin + path ||
+    document.visibilityState !== "visible" || window.top !== window.self) return;
+  const roots = document.querySelectorAll("main#main-content");
+  const canonical = document.querySelectorAll<HTMLLinkElement>('link[rel="canonical"][href]');
+  if (roots.length !== 1 || canonical.length !== 1 || canonical[0].href !== "https://sageburress.com" + path ||
+    document.querySelector("[data-no-analytics],main form,main input,main textarea,main select,main [contenteditable]") ||
+    document.activeElement?.closest("form,input,select,textarea,[contenteditable],[data-analytics-private]") ||
+    Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="robots"]')).some(m => /\b(noindex|none)\b/i.test(m.content))) return;
+  return { path, root: roots[0], canonical: canonical[0], revision: prefs.geoipRevision, policy: regionPolicy, generation: areaGeneration };
+}
+type AreaView = NonNullable<ReturnType<typeof areaView>>;
+let requestingArea: AreaView | undefined;
+function sameAreaView(expected: AreaView) {
+  const now = areaView();
+  return !!now && expected.path === now.path && expected.root === now.root && expected.canonical === now.canonical &&
+    expected.revision === now.revision && expected.policy === now.policy && expected.generation === now.generation;
+}
+
 function allowed() {
   // The saved map's screenshot URL is separate from its clean data URL.
   // Vercel Analytics already excludes all query-bearing visits.
   if (location.search === "?sage_preview=heatmap") return false;
-  return environmentAllowed() && !internalVisitor() && !privacySignal() && Object.values(readPreferences()).some(Boolean) && collectionPath(location.pathname) !== null;
+  return environmentAllowed() && !internalVisitor() && !privacySignal() && Object.values(readPreferences()).includes(true) && collectionPath(location.pathname) !== null;
 }
 
 export function analyticsActive() { return Boolean(client) && allowed() && readPreferences().analytics; }
@@ -224,7 +278,22 @@ export const beforeSend: PostHogConfig["before_send"] = (event) => {
 // Return null to the SDK for every captured event: sanitized events use our
 // abortable one-shot transport, never the SDK retry/beacon/persistence queues.
 const sendOnce: PostHogConfig["before_send"] = event => {
+  const proof = event?.event === "$pageview" ? requestingArea : undefined;
+  const anonymous = event?.properties?.distinct_id;
   const safe = beforeSend(event);
+  if (safe && proof && typeof anonymous === "string" && publicId.test(anonymous) &&
+    publicId.test(String(safe.properties.$session_id)) && publicId.test(String(safe.properties.distinct_id))) {
+    if (!sameAreaView(proof)) return null;
+    // Rebuild this one envelope. No host estimate, IP field, GeoIP override,
+    // SDK person attributes, or late helper can accompany an enriched view.
+    forgetArea();
+    const properties = Object.fromEntries(Object.entries(safe.properties).filter(([key]) => !/^\$?geoip|^\$?ip$/i.test(key)));
+    properties.sage_area_request_version = 1;
+    const packet = { event: "$pageview", uuid: safe.uuid, timestamp: safe.timestamp, properties };
+    transport.send("https://us.i.posthog.com", process.env.NEXT_PUBLIC_POSTHOG_KEY!, packet,
+      () => allowed() && sameAreaView(proof), true);
+    return null;
+  }
   if (safe) transport.send(process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com", process.env.NEXT_PUBLIC_POSTHOG_KEY!, safe, () => {
     if (safe.event === "$snapshot") return replayAllowed();
     if (safe.event === "$$heatmap") return heatmapsAllowed();
@@ -249,7 +318,7 @@ export async function syncAnalytics(environment: string, policy?: PrivacyRegion)
     cancelPendingAnalytics();
     client?.set_config({ capture_heatmaps: false });
     client?.stopSessionRecording();
-    if (!Object.values(readPreferences()).some(Boolean) || internalVisitor() || privacySignal()) {
+    if (!Object.values(readPreferences()).includes(true) || internalVisitor() || privacySignal()) {
       client?.opt_out_capturing();
       client?.reset();
       try { sessionStorage.removeItem(ATTRIBUTION_KEY); } catch { /* Storage may be disabled. */ }
@@ -259,7 +328,12 @@ export async function syncAnalytics(environment: string, policy?: PrivacyRegion)
   }
   // Run in parallel with initialization. A slower response never stalls or
   // repeats a pageview. Only the same eligible session can receive the result.
-  if (preferences.analytics && environment === "production" && regionPolicy.countryCode) {
+  const proof = areaView();
+  if (proof) {
+    forgetArea();
+    window.addEventListener("pagehide", cancelPendingAnalytics);
+  } else if (preferences.analytics && environment === "production" && regionPolicy.countryCode &&
+    collectionPath(location.pathname) !== lastPage) {
     void area.start(regionPolicy.countryCode, () => {
       if (waitingSession && analyticsActive()) track("public_area_available");
     });
@@ -340,7 +414,8 @@ export async function syncAnalytics(environment: string, policy?: PrivacyRegion)
   const path = publicPath(location.pathname);
   if (path !== lastPage && readPreferences().analytics) {
     lastPage = path;
-    track("$pageview");
+    requestingArea = proof;
+    try { track("$pageview"); } finally { requestingArea = undefined; }
     if (path?.startsWith("/services/")) track("service_viewed", { service: path.split("/")[2] });
   }
 }
@@ -353,6 +428,7 @@ export function stopAnalytics() {
 }
 
 export function cancelPendingAnalytics() {
+  areaGeneration++;
   transport.cancel();
   forgetArea();
 }
