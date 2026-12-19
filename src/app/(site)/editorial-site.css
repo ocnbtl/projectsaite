@@ -1942,12 +1942,21 @@ section:has(+ .editorial-service-offerings) {
   text-align: right;
 }
 
-.editorial-footer__privacy-choices {
+.editorial-footer__meta p a:is(:hover, :focus-visible) span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.editorial-footer__contact > a,
+.editorial-footer__meta > div > a {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
+}
+
+.editorial-footer__privacy-choices {
   gap: 0.4rem;
   white-space: nowrap;
-  min-height: 44px;
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -2758,6 +2767,7 @@ section:has(+ .editorial-service-offerings) {
 
   .editorial-footer__meta > div {
     justify-content: flex-start;
+    gap: 0 clamp(10px, 4vw, 20px);
   }
 }
 
